@@ -1,0 +1,43 @@
+{
+  "_comment": "pi0.5 相机配置（单一事实来源）。所有脚本(check_cameras / record) 都从这里读,不要各自硬编码。字段名与 lerobot 的 OpenCVCameraConfig 一致,可直接用于 --robot.cameras。layout 只描述 check_cameras 的拼图布局,不传给 lerobot。",
+  "layout": {
+    "arrange": "base_top_wrists_bottom",
+    "canvas_note": "base 顶排整行(1280x720),两个 wrist 底排并排(640x480 x2),画布 1280x1200"
+  },
+  "fps": 25,
+  "cameras": {
+    "base_0_rgb": {
+      "type": "opencv",
+      "index_or_path": "/dev/v4l/by-id/usb-Orbbec_Orbbec_Femto_Bolt_3D_Camera_CL8M84100H0-video-index0",
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "warmup_s": 3,
+      "fourcc": "YUYV",
+      "rotation": 0,
+      "note": "Femto Bolt 头部(世界)相机。彩色流 in by-id index0。fourcc 用 YUYV:opencv 5.0.0 的 MJPG 解码有回归,读帧会 segfault。warmup_s=3:Femto 在 1280x720 YUYV 下首帧要 ~2.7s,默认 1s 必超时。fps=30:Femto 在 YUYV 720p 物理只支持 30/60/15/6,不支持 25,故设 30。"
+    },
+    "left_wrist_0_rgb": {
+      "type": "opencv",
+      "index_or_path": "/dev/v4l/by-path/platform-3610000.usb-usb-0:3.2:1.4-video-index0",
+      "width": 640,
+      "height": 480,
+      "fps": 30,
+      "warmup_s": 3,
+      "fourcc": "YUYV",
+      "rotation": 0,
+      "note": "Gemini 335 左腕相机。彩色流在 /dev/video12,不在 by-id(by-id 只有 video6-11 深度/灰度/Bayer),故用 by-path 1.4-video-index0。fourcc 用 YUYV:opencv 5.0.0 的 MJPG 解码有回归,读帧会 segfault。fps=30:Gemini 在 YUYV 640x480 物理只支持 30/60/15/6,不支持 25,故设 30。"
+    },
+    "right_wrist_0_rgb": {
+      "type": "opencv",
+      "index_or_path": "/dev/v4l/by-id/usb-DSJ-250318-J_DSJ-2062-309-video-index0",
+      "width": 640,
+      "height": 480,
+      "fps": 25,
+      "warmup_s": 3,
+      "fourcc": "YUYV",
+      "rotation": 0,
+      "note": "DSJ-2062-309 右腕相机。装好后如果画面倒置,把此值改成 180。fps=25:DSJ 在 YUYV 640x480 下物理上限就是 25fps(30 只在 MJPG,而 MJPG 在 opencv5 崩),所以 dataset fps 统一降到 25。fourcc 用 YUYV:opencv 5.0.0 的 MJPG 解码有回归,读帧会 segfault。"
+    }
+  }
+}

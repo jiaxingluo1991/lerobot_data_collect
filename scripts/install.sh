@@ -22,6 +22,8 @@ CONDA_ENV_NAME="${CONDA_ENV_NAME:-lerobot_collect}"
 PYTHON_VERSION="${PYTHON_VERSION:-3.10}"
 CONDA_ROOT="${CONDA_ROOT:-$HOME/workspace/miniconda3}"
 TORCH_INDEX_URL="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}"
+# OpenCV GUI build version range; override to pin a specific one.
+OPENCV_GUI_VERSION="${OPENCV_GUI_VERSION:->=4.5,<6.0}"
 
 # ---------------------------------------------------------------------------
 # Locate repo root
@@ -134,11 +136,68 @@ install_torch
 # ---------------------------------------------------------------------------
 install_lerobot() {
   local sm_dir="$REPO_ROOT/$SUBMODULE_PATH"
-  log "Installing lerobot (editable) from $sm_dir"
-  pip install -e "$sm_dir"
+  # SO101 uses Feetech STS3215 servos → needs the feetech-servo-sdk extra
+  # (imported as `scservo_sdk` in lerobot/motors/feetech/feetech.py).
+  # Without this extra, calibrate/teleop crash with ModuleNotFoundError.
+  log "Installing lerobot[feetech] (editable) from $sm_dir"
+  pip install -e "${sm_dir}[feetech]"
 }
 
 install_lerobot
+
+# ---------------------------------------------------------------------------
+# Step 5: OpenCV with a GUI backend
+# ---------------------------------------------------------------------------
+# lerobot declares opencv-python-headless as a core dependency, so a fresh
+# install ends up with a cv2 that has NO imshow/namedWindow. check_cameras.py
+# (and any live preview) then falls back to saving JPEGs only.
+# We want a window-capable build for interactive testing, so swap it here.
+# Idempotent: only acts when the installed cv2 reports GUI: NONE.
+ensure_opencv_gui() {
+  if ! python -c "import cv2" >/dev/null 2>&1; then
+    warn "cv2 not importable yet — skipping OpenCV GUI step"
+    return
+  fi
+
+  # GUI: NONE  → headless build; GUI: QT5/GTK/...
+  local gui
+  gui="$(python -c 'import cv2; print(next((l.strip() for l in cv2.getBuildInformation().splitlines() if "GUI:" in l), ""))' 2>/dev/null || true)"
+
+  if [ -n "$gui" ] && [ "${gui#GUI: NONE}" = "$gui" ]; then
+    log "cv2 GUI backend present ($gui) — leaving OpenCV as-is"
+    return
+  fi
+
+  warn "cv2 is headless (GUI: NONE) — swapping to opencv-python (GUI build)..."
+  pip uninstall -y opencv-python-headless opencv-python >/dev/null 2>&1 || true
+  # Keep lerobot working: it imports `cv2` and uses `cv2.VideoCapture`, which
+  # both builds provide. We pin <6.0 to stay within the API surface lerobot
+  # was developed against (headless pins were <5.0; the GUI wheel tracks 5.x).
+  local ver=">=4.5,<6.0"
+  if [ -n "${OPENCV_GUI_VERSION:-}" ]; then
+    ver="$OPENCV_GUI_VERSION"
+  fi
+  pip install "opencv-python$ver"
+  python -c 'import cv2; print(f"[install] active cv2 = {cv2.__version__}")'
+}
+
+ensure_opencv_gui
+
+# ---------------------------------------------------------------------------
+# Step 6: dialout group hint (warn only, non-fatal)
+# ---------------------------------------------------------------------------
+check_dialout() {
+  if id -nG "$USER" | tr ' ' '\n' | grep -qx dialout; then
+    log "User '$USER' is in the 'dialout' group — serial ports accessible."
+    return
+  fi
+  warn "User '$USER' is NOT in the 'dialout' group."
+  warn "Without it, /dev/ttyACM* require 'sudo chmod 666' after every reboot."
+  warn "One-time permanent fix (then log out & back in):"
+  warn "    sudo usermod -aG dialout \$USER"
+}
+
+check_dialout
 
 # ---------------------------------------------------------------------------
 # Done

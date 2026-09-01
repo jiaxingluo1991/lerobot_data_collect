@@ -56,11 +56,43 @@ CONDA_ENV_NAME=my_env LEROBOT_TAG=v0.4.4 bash scripts/install.sh
 
 装完后终端会打印激活命令和一条 `lerobot-find-port` 快速验证指令。
 
+## scripts/calibrate.sh
+
+引导式标定脚本,一步步带你把 follower + leader 两条 SO101 臂标定完。
+
+### 什么时候用
+
+- **第一次接机器**:识别 USB 端口 + 标定两条臂
+- **换了机器 / 换了 USB 位置**:重新识别端口
+- **重新标定**:标定文件有异常、或者机械结构变过
+
+已标定过的 id 再跑,`lerobot-calibrate` 会先问是复用还是重标,不会覆盖。
+
+### 用法
+
+```bash
+bash scripts/calibrate.sh
+```
+
+流程:
+
+1. **识别端口**:两轮调用 `lerobot-find-port`,分别拔 follower / leader,解析输出拿到端口。识别结果存到 `~/.config/lerobot_data_collect/ports.env`(仓库外的用户配置目录),下次直接复用
+2. **权限检查**:如果 USB 端口没有读写权限,自动 `sudo chmod 666`(临时,重启失效)。同时提示 `sudo usermod -aG dialout $USER` 一次性永久解决
+3. **标定 follower**:调用 `lerobot-calibrate`,按屏幕提示先摆中位再走各关节极限
+4. **标定 leader**:同上
+
+默认 id 是 `follower` / `leader`,type 是 `so101_follower` / `so101_leader`,标定文件落在:
+
+```
+~/.cache/huggingface/lerobot/calibration/robots/so_follower/follower.json
+~/.cache/huggingface/lerobot/calibration/teleoperators/so_leader/leader.json
+```
+
+可用环境变量覆盖:`FOLLOWER_ID` / `LEADER_ID` / `FOLLOWER_TYPE` / `LEADER_TYPE` / `PORTS_ENV_FILE`。
+
 ## 后续步骤
 
-环境就绪后,采集流程大致是:
+标定完之后:
 
-1. `lerobot-find-port` — 识别两条 SO101 臂各自对应哪个 `/dev/ttyACM*`
-2. `lerobot-calibrate` — 分别标定 follower / leader
-3. `lerobot-teleoperate` — 遥操作跑通
-4. `lerobot-record` — 采集数据集
+- `lerobot-teleoperate` — 遥操作跑通(暂未固化脚本)
+- `lerobot-record` — 采集数据集(暂未固化脚本)
