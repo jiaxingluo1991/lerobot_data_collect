@@ -2,6 +2,92 @@
 
 基于 [lerobot](https://github.com/huggingface/lerobot) `v0.4.4` 的数据采集工程。仓库只做**遥操作 + 数据采集**，训练与推理放到其他环境。
 
+## 相机探测
+
+配置相机、把 `cameras.json` 写成 lerobot 能用的格式，整体是"探测 → 选稳定路径 → 填配置 → 转 CLI 参数 → 实测"五步。所有相机参数以 `config/cameras.json` 为**单一事实来源**，`check_cameras.py` 与 `record.sh` 都从它读。
+
+### 1. 探测相机设备
+
+相机插上后由系统 udev 自动挂载成多个 `/dev/videoN` 节点。用下面命令列出设备与各节点支持的格式（分辨率 / fps / 像素格式）：
+
+```bash
+v4l2-ctl --list-devices          # 列出所有视频设备与它们暴露的 /dev/videoN 节点
+v4l2-ctl -d /dev/video0 --list-formats-ext   # 某个节点支持的格式尺寸/帧率/像素格式
+```
+
+`--list-formats-ext` 会给出该节点每种像素格式（`YUYV / MJPG` 等）在每种分辨率下可选的帧率（如 `30.000 / 25.000 / 15.000 fps`）。**这一步要记下"你要用的分辨率在 YUYV 下到底支不支持你要的 fps"**——有的头在支持的格式和帧率上很挑剔，配错会在 `OpenCVCamera._validate_fps` 处直接抛 `failed to set fps=xx (actual_fps=xx)`。
+
+### 2. 确定稳定设备路径（by-id / by-path）
+
+`/dev/videoN` 在重启后会漂移，**不要直接用它**。改用 `/dev/v4l/` 下的稳定软链接（udev 自动维护）：
+
+```bash
+ls -la /dev/v4l/by-id/      # 按 USB 序列号命名：usb-<厂商>_<型号>_<序列号>-video-indexN
+ls -la /dev/v4l/by-path/    # 按物理路径命名：platform-...usb-0:3.2:1.4-video-index0
+```
+
+- 优先用 **`by-id`**：按序列号，同一台相机换口也能对上。
+- **by-id 里没有想要的节点时**，退回 **`by-path`**。
+  > 本工程的左腕相机（Orbbec Gemini 335）就是这样：UVC 模式下它暴露多个 `/dev/video*`，彩色流节点**不在** by-id 映射里（by-id 只覆盖深度/灰度/Bayer 节点），必须用 by-path 的 `platform-3610000.usb-usb-0:3.2:1.4-video-index0`。
+- 两个都没有的，先确认相机在 `v4l2-ctl --list-devices` 里出现、且节点权限可读。
+
+### 3. 填 `config/cameras.json`
+
+字段名与 lerobot 的 `OpenCVCameraConfig` 一一对应（`type / index_or_path / width / height / fps / fourcc / rotation`），这样一份 JSON 同时喂给 `check_cameras.py` 和 `record.sh`，不用为脚本私造字段。
+
+```jsonc
+{
+  "layout": { ... },            // 只描述 check_cameras 的拼图布局，不传给 lerobot
+  "fps": 30,                    // 全局兜底 fps；单路没写 fps 时用它
+  "cameras": {
+    "base_0_rgb":      { "type": "opencv", "index_or_path": "/dev/v4l/by-id/...", "width": 1280, "height": 720, "fps": 30, "fourcc": "YUYV", "rotation": 0 },
+    "left_wrist_0_rgb":{ ... },
+    "right_wrist_0_rgb":{ ... }
+  }
+}
+```
+
+关键约定（都是排查后定下来的，别轻易改）：
+
+- **`fourcc` 用 `YUYV`，不要 `MJPG`**：本机 opencv-python 是 **5.0.0**（GUI 版），它的 MJPG 解码有回归，经 V4L2 读 MJPG 会在 `imdecode_` 里断言崩溃（segfault）。YUYV 一切正常。
+- **`fps` 必须落在第 1 步量出的物理支持范围内**。例如：
+  - Femto Bolt（base）YUYV 1280x720 只支持 30/60/15/6，**没有 25**，所以配 30；
+  - Gemini 335（左腕）YUYV 640x480 只支持 30/60/15/6，**没有 25**，配 30；
+  - DSJ（右腕）YUYV 640x480 支持 25 和 30，配 25。
+- **`warmup_s`**：相机流首次出帧有延迟（Femto 在 720p YUYV 下约 2.7s），设 `3` 保证连接时首帧能等到，否则 `async_read` 超时。
+- **`rotation`**：相机固定装反时改 `180`，竖装用 `90`/`-90`。
+- 字段说明细节见 [`config/README.md`](config/README.md)。
+
+### 4. 把配置转成 lerobot 可用的 CLI 格式
+
+`scripts/cameras_config.py` 会把 `cameras.json` 翻译成 `--robot.cameras` 需要的 dict 字符串（含 `warmup_s`，已实测能被 draccus 正确反序列化成 `OpenCVCameraConfig`）：
+
+```bash
+python scripts/cameras_config.py --show         # 打印解析后的相机清单
+python scripts/cameras_config.py --validate     # 校验每个 /dev 路径当前是否存在
+python scripts/cameras_config.py --record-cmd   # 生成 record 用的 --robot.cameras 参数字符串
+```
+
+`--record-cmd` 的产物可直接用：
+
+```bash
+CAM=$(python scripts/cameras_config.py --record-cmd)
+lerobot-record ... --robot.cameras="$CAM"
+```
+
+### 5. 实测三路拼接
+
+`scripts/check_cameras.py` 会按 `cameras.json` 的 `layout` 把三路拼成一张画布，验证能否同时读帧：
+
+```bash
+python scripts/check_cameras.py                     # 实时显示，按 q 退出
+python scripts/check_cameras.py --frames 30 --save  # headless 跑 30 帧并存 camera_overview.jpg
+```
+
+headless 环境（无显示器）会自动转成存图，每路失败会显示占位块，便于定位是哪一路连不上。
+
+---
+
 ## 目录结构
 
 ```
