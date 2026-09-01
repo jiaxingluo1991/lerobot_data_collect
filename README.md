@@ -7,7 +7,9 @@
 ```
 lerobot_data_collect/
 ├── scripts/
-│   └── install.sh          # 一键环境安装脚本
+│   ├── install.sh          # 一键环境安装脚本
+│   ├── calibrate.sh        # 引导式标定(识别端口 + 标定双臂)
+│   └── record.sh           # 引导式数据采集
 └── third_party/
     └── lerobot/            # git submodule,固定到 lerobot v0.4.4
 ```
@@ -90,9 +92,58 @@ bash scripts/calibrate.sh
 
 可用环境变量覆盖:`FOLLOWER_ID` / `LEADER_ID` / `FOLLOWER_TYPE` / `LEADER_TYPE` / `PORTS_ENV_FILE`。
 
+## scripts/record.sh
+
+引导式数据采集脚本,读默认配置、确认后调 `lerobot-record` 开始遥操作录制。
+
+### 什么时候用
+
+- **采集新数据**:机器人 + 标定 + 相机都就绪后
+- **追加数据**:数据集已存在且有完整 episode,脚本自动检测到并走 `resume`(episode 从上次接着编)
+- **重录**:答"追加?"为 n,再确认清理数据集重新新建
+
+首次运行会自动生成默认配置 `~/.config/lerobot_data_collect/record.env`。
+
+### 用法
+
+```bash
+bash scripts/record.sh
+```
+
+流程:
+
+1. **读默认配置** `~/.config/lerobot_data_collect/record.env`(首次自动生成);问是否用默认,否就逐项提问
+2. **检查数据集目录**:不存在=新建;存在且有有效 episode=追加;只残留 `meta/info.json` 而无任何 parquet(上次 create 崩了)=判定为残骸,问是否清理重建
+3. **总确认**:打印最终参数,按 ENTER 开始,录制中按 `R` 重录当前集,`Ctrl+C` 停止
+
+顶部所有配置项可用环境变量覆盖:
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `CONDA_ENV_NAME` | `lerobot_collect` | conda 环境名 |
+| `CONDA_ROOT` | `$HOME/workspace/miniconda3` | conda 安装根目录 |
+| `FOLLOWER_ID` / `LEADER_ID` | `follower` / `leader` | 机器人 id |
+| `FOLLOWER_TYPE` / `LEADER_TYPE` | `so101_follower` / `so101_leader` | 机器人类型 |
+| `PORTS_ENV_FILE` | `~/.config/lerobot_data_collect/ports.env` | 端口配置(calibrate.sh 生成) |
+| `RECORD_ENV_FILE` | `~/.config/lerobot_data_collect/record.env` | 采集默认配置 |
+| `DATASET_ROOT` | `$HOME/workspace/datasets` | 数据集根目录 |
+| `DRY_RUN=1` | — | 只打印最终命令不执行,用于检查交互流程 |
+
+`record.env` 里的可配置项(`REPO_ID`、`SINGLE_TASK`、`EPISODE_TIME_S`、`RESET_TIME_S`、`NUM_EPISODES`、`FPS`、`VIDEO`、`VCODEC`),修改后下次采集默认值从这里读。
+
+### 数据集存储位置
+
+`record.sh` 通过 `--dataset.root="$DATASET_ROOT/$REPO_ID"` 显式指定目录,**没错位**:
+
+```
+$HOME/workspace/datasets/lerobot/pick_cube/     # REPO_ID=lerobot/pick_cube
+```
+
+注意:`lerobot-record` 不传 `--dataset.root` 时会落进 `HF_LEROBOT_HOME/lerobot/pick_cube`(`~/.cache/huggingface/lerobot/...`),不在 `datasets/` 下,容易造成两份数据。**统一用 record.sh 采集**,别手动调 `lerobot-record` 而不带 root。
+
 ## 后续步骤
 
 标定完之后:
 
 - `lerobot-teleoperate` — 遥操作跑通(暂未固化脚本)
-- `lerobot-record` — 采集数据集(暂未固化脚本)
+- `bash scripts/record.sh` — 采集数据集(已固化,见上)
